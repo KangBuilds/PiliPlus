@@ -43,6 +43,8 @@ class RangeResponse {
   final int status;
   final ContentRange? contentRange;
   final String? contentType;
+
+  /// Akamai sent it on, onto a known P2P CDN.
   final bool redirectedToP2P;
   final Stream<List<int>> body;
 }
@@ -68,8 +70,12 @@ class HttpRangeFetcher implements RangeFetcher {
   ) async {
     final request = await _client.getUrl(uri);
     cancel.onCancel(request.abort);
+    // Only Akamai may send a request on, to one of its edges. Bilibili's own
+    // hosts redirect only onto P2P CDNs, whose domains keep changing: their
+    // redirect is answered, never followed, so no request reaches one
+    final akamai = isAkamaiHost(uri.host);
     request
-      ..followRedirects = true
+      ..followRedirects = akamai
       ..maxRedirects = 3
       ..headers.set(HttpHeaders.rangeHeader, 'bytes=$range')
       ..headers.set(HttpHeaders.refererHeader, HttpString.baseUrl);

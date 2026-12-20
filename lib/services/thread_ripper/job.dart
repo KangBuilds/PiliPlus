@@ -19,7 +19,7 @@
 //   A silent attempt is still given up and its piece goes elsewhere.
 
 import 'dart:async';
-import 'dart:math' show max, min;
+import 'dart:math' show exp, max, min;
 import 'dart:typed_data';
 
 import 'package:PiliPlus/services/thread_ripper/candidates.dart';
@@ -230,11 +230,41 @@ class _Attempt {
 
   bool get receiving => firstByteAt != 0;
 
-  /// Bytes per millisecond since its first byte; `null` until it says much.
-  double? rate(int now) {
-    final bytes = received - firstChunk;
-    if (bytes < HostBook.minSample || now <= firstByteAt) return null;
-    return bytes / (now - firstByteAt);
+  final _recent = RecentRate();
+
+  void noteChunk(int gap, int bytes) {
+    gaps.add(gap);
+    _recent.add(gap, bytes);
+  }
+
+  /// Bytes per millisecond it receives lately; `null` until it says much.
+  double? rate(int now) => received - firstChunk < HostBook.minSample
+      ? null
+      : _recent.at(now - lastByteAt);
+}
+
+/// What a transfer receives now, not on average: its bytes and ms since the
+/// first chunk, the older ones fading out with a time constant of [fadeMs].
+/// From the 12-09 thread-ripper: an average since the first byte hid a host
+/// that slowed down half way.
+class RecentRate {
+  /// Slower than the gaps between chunks, faster than a piece takes.
+  static const fadeMs = 250.0;
+
+  double _bytes = 0;
+  double _ms = 0;
+
+  /// [bytes] arrived [gap] ms after the chunk before.
+  void add(int gap, int bytes) {
+    final fade = exp(-gap / fadeMs);
+    _bytes = _bytes * fade + bytes;
+    _ms = _ms * fade + gap;
+  }
+
+  /// Bytes per ms, [silentMs] after the last chunk: silence counts too.
+  double? at(int silentMs) {
+    final span = _ms + max(0, silentMs);
+    return span <= 0 ? null : _bytes / span;
   }
 }
 
@@ -925,7 +955,7 @@ class RipperJob {
         ..firstChunk = chunk.length;
       book.recordTtfb(a.host, file, now - a.startedAt);
     } else {
-      a.gaps.add(now - a.lastByteAt);
+      a.noteChunk(now - a.lastByteAt, chunk.length);
     }
     final chunkStart = a.pos;
     a

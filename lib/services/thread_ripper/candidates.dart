@@ -6,7 +6,7 @@
 // playurl listed, and from each of those signatures moved onto other mirrors.
 
 final _mirrorRegex = RegExp(
-  r'^https?://(?:upos-\w+-(?!302)\w+|(?:upos|proxy)-tf-[^/]+)\.(?:bilivideo|akamaized)\.(?:com|net)/upgcxcode',
+  r'^https?://(?:upos-\w+-(?!302)[\w-]+|(?:upos|proxy)-tf-[^/]+)\.(?:bilivideo|akamaized)\.(?:com|net)/upgcxcode',
 );
 
 const _p2pKeywords = [
@@ -18,26 +18,30 @@ const _p2pKeywords = [
   '.ahdohpiechei.com',
   '.mountaintoys.cn',
   '.bvmlt.top',
+  'yirujs.com',
   // A mirror name, but its certificate is the PCDN one (*.bilivideo.cn)
   'upos-sz-mirror14b.bilivideo.com',
 ];
 
 /// upgcxcode hosts tried even when the playurl does not list them. Never a
 /// P2P / PCDN host; Akamai is left out, it only accepts its own signature.
+/// upos-sz-mirrorhw is left out too: it redirects onto a P2P CDN.
 const seedHosts = [
   'upos-sz-mirrorali.bilivideo.com',
-  'upos-sz-mirrorhw.bilivideo.com',
   'upos-sz-mirrorbos.bilivideo.com',
   'upos-sz-mirror08c.bilivideo.com',
   'upos-sz-mirrorbd.bilivideo.com',
   'upos-sz-mirrorcos.bilivideo.com',
   'upos-sz-mirrorcoso1.bilivideo.com',
   'upos-sz-mirrorcosb.bilivideo.com',
+  'upos-sz-staticcos-cmask.bilivideo.com',
   'upos-sz-mirrorcosov.bilivideo.com',
   'upos-sz-mirroraliov.bilivideo.com',
   'upos-sz-estgoss.bilivideo.com',
   'cn-hk-eq-01-01.bilivideo.com',
   'cn-hk-eq-01-03.bilivideo.com',
+  'cn-hk-eq-01-09.bilivideo.com',
+  'cn-hk-eq-01-13.bilivideo.com',
 ];
 
 bool isP2PCdnHost(String host) {

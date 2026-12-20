@@ -85,7 +85,8 @@ enum MediaOutcome {
   /// 200: the host ignores `Range`.
   noRange,
 
-  /// Redirected onto a P2P CDN.
+  /// Redirected onto a P2P CDN: any redirect not followed (only Akamai's
+  /// are), or one that landed on a known P2P domain.
   redirect,
 
   /// 401 / 403: the host does not accept this signature.
@@ -164,6 +165,7 @@ ResponseVerdict classifyResponse({
   }
   return ResponseVerdict(switch (status) {
     200 => .noRange,
+    301 || 302 || 303 || 307 || 308 => .redirect,
     401 || 403 => .refused,
     404 || 410 => .missing,
     416 => .eofClamp,

@@ -67,6 +67,10 @@ void main() {
       expect(verdict(206, 'bytes 0-99/100').outcome, MediaOutcome.eofClamp);
       expect(verdict(206, null).outcome, MediaOutcome.unverifiable);
       expect(verdict(200, null).outcome, MediaOutcome.noRange);
+      // A redirect not followed: Bilibili's hosts only send to P2P CDNs
+      for (final status in [301, 302, 303, 307, 308]) {
+        expect(verdict(status, null).outcome, MediaOutcome.redirect);
+      }
       expect(verdict(403, null).outcome, MediaOutcome.refused);
       expect(isFileLevelFailure(MediaOutcome.refused), isFalse);
       expect(verdict(429, null).outcome, MediaOutcome.throttled);
@@ -163,6 +167,28 @@ void main() {
         isTrue,
       );
       expect(isP2PUrl(Uri.parse(kListedUrl)), isFalse);
+    });
+
+    test('follows the 12-06 host lists', () {
+      expect(isP2PCdnHost('edge.yirujs.com'), isTrue);
+      // It redirects onto a P2P CDN
+      expect(seedHosts, isNot(contains('upos-sz-mirrorhw.bilivideo.com')));
+      expect(
+        seedHosts,
+        containsAll([
+          'upos-sz-staticcos-cmask.bilivideo.com',
+          'cn-hk-eq-01-09.bilivideo.com',
+          'cn-hk-eq-01-13.bilivideo.com',
+        ]),
+      );
+      // A mirror name with a hyphen is a mirror: os=mcdn makes it P2P
+      const path = '/upgcxcode/1/2/3.m4s?upsig=a&os=mcdn';
+      expect(
+        isP2PUrl(
+          Uri.parse('https://upos-sz-staticcos-cmask.bilivideo.com$path'),
+        ),
+        isTrue,
+      );
     });
   });
 }

@@ -88,7 +88,7 @@ void main() {
       data,
       hosts: {
         'upos-sz-mirrorali.bilivideo.com': const FakeHost(hang: true),
-        'upos-sz-mirrorhw.bilivideo.com': const FakeHost(hang: true),
+        'upos-sz-mirror08c.bilivideo.com': const FakeHost(hang: true),
         'upos-sz-mirrorbos.bilivideo.com': const FakeHost(
           chunk: 512,
           chunkDelay: Duration(seconds: 5),
@@ -135,7 +135,7 @@ void main() {
         data,
         hosts: {
           'upos-sz-mirrorali.bilivideo.com': const FakeHost(total: 999999),
-          'upos-sz-mirrorhw.bilivideo.com': const FakeHost(status: 200),
+          'upos-sz-mirror08c.bilivideo.com': const FakeHost(status: 200),
           'upos-sz-mirrorbos.bilivideo.com': const FakeHost(status: 404),
         },
       );
@@ -147,12 +147,43 @@ void main() {
         excluded,
         containsAll([
           'upos-sz-mirrorali.bilivideo.com',
-          'upos-sz-mirrorhw.bilivideo.com',
+          'upos-sz-mirror08c.bilivideo.com',
           'upos-sz-mirrorbos.bilivideo.com',
         ]),
       );
     },
   );
+
+  test('drops a host that redirects, and serves from the others', () async {
+    final data = testFile(40 * 1024);
+    final excluded = <String>{};
+    final fetcher = FakeFetcher(
+      data,
+      hosts: {'upos-sz-mirrorali.bilivideo.com': const FakeHost(status: 302)},
+    );
+    final job = _job(fetcher, total: data.length, excluded: excluded);
+
+    await job.begin();
+    expect(await _drain(job), data);
+    expect(excluded, contains('upos-sz-mirrorali.bilivideo.com'));
+  });
+
+  test('a transfer that slows down reads slow soon, not on average', () {
+    final rate = RecentRate();
+    // 64 KiB in 64 ms, then 1 KiB every 50 ms for a second
+    for (var i = 0; i < 16; i++) {
+      rate.add(4, 4096);
+    }
+    expect(rate.at(0), closeTo(1024, 1));
+    for (var i = 0; i < 20; i++) {
+      rate.add(50, 1024);
+    }
+    // Near the new ~20 bytes per ms; the average since the first byte would
+    // still be ~80
+    expect(rate.at(0), inInclusiveRange(1024 / 50, 30));
+    // Silence lowers it further
+    expect(rate.at(500)!, lessThan(rate.at(0)! / 2));
+  });
 
   test('retries a body that breaks off on another host', () async {
     final data = testFile(32 * 1024);
@@ -433,7 +464,7 @@ void phase2() {
             stallAfter: 60 * 1024,
           ),
           // The head racer: slow
-          'upos-sz-mirrorhw.bilivideo.com': const FakeHost(
+          'upos-sz-mirrorbos.bilivideo.com': const FakeHost(
             chunk: 1024,
             chunkDelay: Duration(milliseconds: 20),
           ),
@@ -444,7 +475,7 @@ void phase2() {
 
       expect(await _drain(ripper), data);
       expect(
-        fetcher.delivered['upos-sz-mirrorhw.bilivideo.com'] ?? 0,
+        fetcher.delivered['upos-sz-mirrorbos.bilivideo.com'] ?? 0,
         lessThan(16 * 1024),
       );
       // The stalled tail went to a third host, from where the leader stopped
@@ -452,7 +483,7 @@ void phase2() {
         fetcher.requests.where(
           (r) =>
               r.$1 != 'upos-sz-mirrorali.bilivideo.com' &&
-              r.$1 != 'upos-sz-mirrorhw.bilivideo.com' &&
+              r.$1 != 'upos-sz-mirrorbos.bilivideo.com' &&
               r.$2.start == 60 * 1024,
         ),
         isNotEmpty,
