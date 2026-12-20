@@ -43,11 +43,15 @@ class _PiliNativeGlassTabBarState extends State<PiliNativeGlassTabBar> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(
-        platformBrightness: Theme.of(context).brightness,
+        platformBrightness: theme.brightness,
       ),
       child: IOS26NativeTabBar(
+        // The package reads cupertino_ui's theme, which the app's Material
+        // theme does not provide: without this it would be system blue
+        tint: theme.colorScheme.primary,
         selectedIndex: widget.selectedIndex,
         height: 50 + MediaQuery.viewPaddingOf(context).bottom,
         destinations: [
