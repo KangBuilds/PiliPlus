@@ -35,7 +35,7 @@ dependencies:
   app_links: ^7.1.1
   archive: ^4.0.0
   audio_session: ^0.2.2
-  brotli: ^0.6.0
+  brotli: ^1.1.0
   cached_network_image_ce:
     git:
       url: https://github.com/My-Responsitories/flutter_cached_network_image_ce.git
@@ -67,7 +67,9 @@ dependencies:
   extended_nested_scroll_view:
     git:
       url: https://github.com/bggRGjQaUbCoE/extended_nested_scroll_view.git
-      ref: mod
+      # The `mod` branch is gone; this commit is on `dev`, past which the
+      # package moves to material_ui
+      ref: 161cd202c20bf0ba2394e3a86381d58864dc9e4e
   file_picker: ^13.3.3
   fixnum: ^1.1.1
   fl_chart: ^1.0.0
@@ -90,7 +92,7 @@ dependencies:
   hive_ce: ^2.23.3
   html: ^0.15.4
   http2: ^2.3.1
-  image_cropper: ^13.0.0
+  image_cropper: ^14.1.0
   image_picker: ^1.1.2
   intl: ^0.20.2
   live_photo_maker: ^0.0.6
