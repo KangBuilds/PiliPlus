@@ -1043,6 +1043,7 @@ class VideoDetailController extends GetxController
         if (streams.audio case final audio?)
           threadRipper.wrap(
             VideoUtils.getCdnUrl(audio.playUrls, isAudio: true),
+            audio: true,
           ),
       ]);
     } catch (e) {

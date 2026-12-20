@@ -876,7 +876,7 @@ class PlPlayerController with BlockConfigMixin {
       (video, audio) = await (
         threadRipper.wrap(video),
         audio != null && audio.isNotEmpty
-            ? threadRipper.wrap(audio)
+            ? threadRipper.wrap(audio, audio: true)
             : Future<String?>.value(audio),
       ).wait;
     }
@@ -970,6 +970,7 @@ class PlPlayerController with BlockConfigMixin {
   /// 播放事件监听
   void _startListeners(NativePlayer player) {
     assert(_subscriptions == null);
+    threadRipper.playbackAhead = () => _playbackAhead(player);
     final stream = player.stream;
     _subscriptions = [
       /// playing
@@ -1107,8 +1108,19 @@ class PlPlayerController with BlockConfigMixin {
     ];
   }
 
+  /// Seconds of playback buffered ahead, at the current speed; `null` while
+  /// the player waits for data, or has nothing ahead.
+  static double? _playbackAhead(NativePlayer player) {
+    final state = player.state;
+    if (state.buffering) return null;
+    final ahead = state.buffer - state.position;
+    if (ahead <= Duration.zero) return null;
+    return ahead.inMilliseconds / 1000 / (state.rate > 0 ? state.rate : 1);
+  }
+
   /// 移除事件监听
   void _removeListeners() {
+    threadRipper.playbackAhead = null;
     _subscriptions?.forEach((e) => e.cancel());
     _subscriptions?.clear();
     _subscriptions = null;

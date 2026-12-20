@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:PiliPlus/services/thread_ripper/candidates.dart';
+import 'package:PiliPlus/services/thread_ripper/fetcher.dart';
 import 'package:PiliPlus/services/thread_ripper/host_book.dart';
 import 'package:PiliPlus/services/thread_ripper/job.dart';
+import 'package:PiliPlus/services/thread_ripper/range.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_cdn.dart';
@@ -41,6 +44,7 @@ Future<Uint8List> _drain(RipperJob job) async {
 
 void main() {
   group('phase 2', phase2);
+  group('calm', calm);
 
   test('assembles an open-ended range in order from many hosts', () async {
     final data = testFile(100 * 1024 + 123);
@@ -662,5 +666,146 @@ void phase2() {
     await ripper.begin();
 
     expect(await _drain(ripper), data);
+  });
+}
+
+/// Counts requests started while another one asking for some of the same
+/// bytes is still open: racers, and owners whose tail was split off.
+class _OverlapFetcher implements RangeFetcher {
+  _OverlapFetcher(this.inner, {required this.from});
+
+  final RangeFetcher inner;
+
+  /// Requests starting below this are left out: the first piece is raced
+  /// whatever happens.
+  final int from;
+  final _open = <ByteRange>{};
+  int overlapping = 0;
+
+  @override
+  Future<RangeResponse> fetch(
+    Uri uri,
+    ByteRange range,
+    CancelSignal cancel,
+  ) async {
+    if (range.start >= from &&
+        _open.any((o) => o.start <= range.end && range.start <= o.end)) {
+      overlapping++;
+    }
+    // Its own object: two requests may ask for the very same range
+    final open = ByteRange(range.start, range.end);
+    if (range.start >= from) _open.add(open);
+    cancel.onCancel(() => _open.remove(open));
+    try {
+      final response = await inner.fetch(uri, range, cancel);
+      return RangeResponse(
+        status: response.status,
+        contentRange: response.contentRange,
+        contentType: response.contentType,
+        body: response.body.transform(
+          StreamTransformer.fromHandlers(
+            handleDone: (sink) {
+              _open.remove(open);
+              sink.close();
+            },
+            handleError: (error, stack, sink) {
+              _open.remove(open);
+              sink.addError(error, stack);
+            },
+          ),
+        ),
+      );
+    } catch (_) {
+      _open.remove(open);
+      rethrow;
+    }
+  }
+}
+
+void calm() {
+  /// The listed host, which pieces go to before any is measured, goes
+  /// silent 2 KiB into every request.
+  Future<int> overlapping({required bool calm}) async {
+    final data = testFile(96 * 1024);
+    final fetcher = _OverlapFetcher(
+      FakeFetcher(
+        data,
+        hosts: {
+          'upos-sz-mirrorali.bilivideo.com': const FakeHost(
+            chunk: 512,
+            stallAfter: 2048,
+          ),
+        },
+        otherHosts: const FakeHost(
+          chunk: 512,
+          chunkDelay: Duration(milliseconds: 1),
+        ),
+      ),
+      from: testConfig.firstPiece,
+    );
+    final job = RipperJob(
+      candidates: mediaCandidates([kListedUrl]),
+      fallback: Uri.parse(_fallback),
+      start: 0,
+      requestedEnd: null,
+      book: HostBook(),
+      fetcher: fetcher,
+      excluded: {},
+      calm: () => calm,
+      config: const RipperConfig(
+        firstPiece: 1024,
+        minPiece: 4096,
+        maxPiece: 8192,
+        pieceMs: 10,
+        maxPiecesAhead: 6,
+        maxBytesAhead: 64 * 1024,
+        headTtfbMs: 60,
+        ttfbMs: 120,
+        headStallMs: 60,
+        stallMs: 120,
+        giveUpMs: 400,
+        // No probes: they measure hosts, calm or not, a few per file
+        probeBytes: 1 << 20,
+        stealMin: 1024,
+        tickMs: 10,
+        calmAfterMs: 0,
+      ),
+    );
+    await job.begin();
+    expect(await _drain(job), data);
+    return fetcher.overlapping;
+  }
+
+  test('without it a silent host is raced', () async {
+    expect(await overlapping(calm: false), greaterThan(0));
+  });
+
+  test('with it a silent host is given up, not raced', () async {
+    expect(await overlapping(calm: true), 0);
+  });
+
+  test('begins only once the job has served a while', () async {
+    var now = 1000;
+    final data = testFile(64 * 1024);
+    final job = RipperJob(
+      candidates: mediaCandidates([kListedUrl]),
+      fallback: Uri.parse(_fallback),
+      start: 0,
+      requestedEnd: null,
+      total: data.length,
+      book: HostBook(clock: () => now),
+      fetcher: FakeFetcher(data),
+      excluded: {},
+      calm: () => true,
+      config: testConfig,
+    );
+    addTearDown(job.cancel);
+    await job.begin();
+    // Nothing served: what the player waits on is urgent
+    expect(job.isCalm, isFalse);
+    await job.next();
+    expect(job.isCalm, isFalse);
+    now += testConfig.calmAfterMs;
+    expect(job.isCalm, isTrue);
   });
 }

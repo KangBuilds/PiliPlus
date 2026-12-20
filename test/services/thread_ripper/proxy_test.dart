@@ -573,4 +573,46 @@ void main() {
     expect(response.statusCode, 206);
     expect(body, data);
   });
+
+  test('is calm with enough buffered, sooner when saving', () {
+    var saving = false;
+    double? ahead;
+    final ripper = ThreadRipper(
+      fetcher: FakeFetcher(testFile(1024)),
+      config: testConfig,
+      wifiOnly: false,
+      saving: () => saving,
+    )..playbackAhead = () => ahead;
+
+    expect(ripper.stats.calm, isFalse, reason: 'nothing known');
+    ahead = ThreadRipper.calmAhead - 1;
+    expect(ripper.stats.calm, isFalse);
+    ahead = ThreadRipper.calmAhead;
+    expect(ripper.stats.calm, isTrue);
+
+    saving = true;
+    ahead = ThreadRipper.savingCalmAhead - 1;
+    expect(ripper.stats.calm, isFalse);
+    ahead = ThreadRipper.savingCalmAhead;
+    expect(ripper.stats.calm, isTrue);
+    expect(ripper.stats.saving, isTrue);
+  });
+
+  test('an audio track URL is marked, and serves when rebuilt', () async {
+    final data = testFile(20 * 1024);
+    final ripper = ThreadRipper(
+      fetcher: FakeFetcher(data),
+      config: testConfig,
+      wifiOnly: false,
+    );
+    addTearDown(ripper.close);
+    final url = await ripper.wrapNow(kListedUrl, audio: true);
+    expect(Uri.parse(url).queryParameters['a'], '1');
+
+    // Another id: the file is rebuilt from the URL it carries
+    final rebuilt = url.replaceFirst(RegExp(r'/m/\d+'), '/m/999');
+    final (response, body) = await get(rebuilt, range: 'bytes=0-');
+    expect(response.statusCode, 206);
+    expect(body, data);
+  });
 }

@@ -14,6 +14,9 @@
 //   split off to another host, and idle slots measure unmeasured hosts.
 // - Failure: the rest of a piece is retried on other hosts, then on the
 //   player's own URL; after that the job fails.
+// - Calm: while the player has plenty buffered, nothing is urgent: no
+//   racers and no split tails, only owners (and probes, which measure).
+//   A silent attempt is still given up and its piece goes elsewhere.
 
 import 'dart:async';
 import 'dart:math' show max, min;
@@ -55,6 +58,7 @@ class RipperConfig {
     this.ownerBand = 1.25,
     this.smallPiece = 256 * _kib,
     this.tickMs = 100,
+    this.calmAfterMs = 2000,
   });
 
   /// The first piece of a job whose file size is unknown: small, it is about
@@ -120,6 +124,10 @@ class RipperConfig {
   /// finish it first, not the least busy.
   final int smallPiece;
   final int tickMs;
+
+  /// A job is calm only once it has served this long: right after a seek
+  /// the player's buffer still says where it was before.
+  final int calmAfterMs;
 }
 
 class RipperJobFailed implements Exception {
@@ -244,6 +252,7 @@ class RipperJob {
     String? file,
     int? total,
     this.racing = _always,
+    this.calm = _never,
     this.config = const RipperConfig(),
     this.onTotal,
   }) : file = file ?? fallback.path,
@@ -254,6 +263,7 @@ class RipperJob {
   }
 
   static bool _always() => true;
+  static bool _never() => false;
 
   final List<MediaCandidate> candidates;
 
@@ -272,6 +282,10 @@ class RipperJob {
 
   /// Whether duplicates may be started (Wi-Fi).
   final bool Function() racing;
+
+  /// Whether the player has so much buffered that no byte of this job is
+  /// urgent. Asked once the job has served `calmAfterMs`.
+  final bool Function() calm;
   final RipperConfig config;
   final void Function(int total, String? contentType)? onTotal;
 
@@ -284,6 +298,7 @@ class RipperJob {
   Object? _error;
   bool _closed = false;
   bool _handedOut = false;
+  int _firstHandedOutAt = 0;
   Timer? _ticker;
   Completer<void>? _changed;
   final _totalKnown = Completer<int>();
@@ -337,6 +352,7 @@ class RipperJob {
           );
           head.handedOut = head.frontier;
           if (head.done) _window.removeAt(0);
+          if (!_handedOut) _firstHandedOutAt = book.clock();
           _handedOut = true;
           _pump();
           return bytes;
@@ -423,15 +439,24 @@ class RipperJob {
       _inflight < config.jobInflight + (urgent ? config.urgentReserve : 0) &&
       book.inflight < config.globalInflight;
 
+  /// Whether nothing is urgent now; see [calm].
+  @visibleForTesting
+  bool get isCalm => _isCalm(book.clock());
+
+  bool _isCalm(int now) =>
+      _handedOut && now - _firstHandedOutAt >= config.calmAfterMs && calm();
+
   void _pump({bool checkHeadRate = false}) {
     if (_closed) return;
     _plan();
     final now = book.clock();
+    final calm = _isCalm(now);
+    final racers = racing() && !calm;
 
     _giveUpSilent(now);
     _cutLaggards();
     // Give the head's rescue a free slot before fetching later pieces.
-    if (racing()) _race(now, checkHeadRate: checkHeadRate);
+    if (racers) _race(now, checkHeadRate: checkHeadRate);
 
     // Owners: every piece without an attempt gets one, in order
     var waiting = false;
@@ -446,12 +471,13 @@ class RipperJob {
         break;
       }
       if (!_launch(piece)) return;
-      if (identical(piece, _window.first) && racing()) _race(now);
+      if (identical(piece, _window.first) && racers) _race(now);
       if (piece.attempts.isEmpty) waiting = true;
     }
 
     if (!waiting && _slotFree) {
-      _splitTail(now);
+      // Calm, a slow piece has time to finish on its own
+      if (!calm) _splitTail(now);
       if (racing()) _probe();
     }
   }

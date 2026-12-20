@@ -11,6 +11,7 @@ import UIKit
   private var artworkURL: String?
   private var artworkTask: URLSessionDataTask?
   private var artwork: MPMediaItemArtwork?
+  private let deviceConditions = DeviceConditionsStreamHandler()
 
   override func application(
     _ application: UIApplication,
@@ -26,6 +27,10 @@ import UIKit
       forPlugin: "PiliPlusNative"
     ) else { return }
     configureNowPlaying(messenger: registrar.messenger())
+    FlutterEventChannel(
+      name: "com.PiliPlus/device_conditions",
+      binaryMessenger: registrar.messenger()
+    ).setStreamHandler(deviceConditions)
     registrar.register(
       PiliNativeSegmentedControlFactory(messenger: registrar.messenger()),
       withId: "pili/native_segmented_control"

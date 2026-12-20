@@ -1,5 +1,6 @@
 import 'dart:async' show StreamSubscription;
 
+import 'package:PiliPlus/utils/device_conditions.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 
@@ -11,7 +12,13 @@ abstract final class ConnectivityUtils {
   // ignore: cancel_subscriptions
   static StreamSubscription<List<ConnectivityResult>>? _changes;
 
-  static Future<bool> get isWiFi async {
+  /// On Wi-Fi the user does not pay for by the byte: Wi-Fi in Low Data Mode
+  /// or from a phone's hotspot counts as cellular, for quality, buffer and
+  /// the multi-CDN proxy alike.
+  static Future<bool> get isWiFi async =>
+      await _onWiFi && !DeviceConditions.metered;
+
+  static Future<bool> get _onWiFi async {
     if (!PlatformUtils.isMobile) return false;
     if (_wifi case final wifi?) return wifi;
     try {

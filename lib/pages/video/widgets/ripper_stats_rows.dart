@@ -58,6 +58,13 @@ class _RipperStatsRowsState extends State<RipperStatsRows> {
         : '${(ahead.inMilliseconds / 1000).toStringAsFixed(1)} s';
     final rows = <(String, String)>[
       ('Buffer Ahead:', state.buffering ? '$buffer（缓冲中）' : buffer),
+      (
+        'Racing:',
+        [
+          stats.calm ? '暂停（缓冲充足）' : '开启',
+          if (stats.saving) '省电',
+        ].join(' · '),
+      ),
       ('To Player (2s):', _rate(stats.servedRate)),
       ('CDN Overhead:', '${(stats.overhead * 100).toStringAsFixed(1)}%'),
       (

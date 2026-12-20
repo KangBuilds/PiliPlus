@@ -16,6 +16,7 @@ import 'package:PiliPlus/services/logger.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/cache_manager.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
+import 'package:PiliPlus/utils/device_conditions.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/json_file_handler.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
@@ -50,6 +51,7 @@ Future<T> _traceInit<T>(String name, Future<T> Function() init) async {
 }
 
 void _initAfterFirstFrame(Duration _) {
+  DeviceConditions.listen();
   setupAudioSession().ignore();
   RequestUtils.syncHistoryStatus().ignore();
   WbiSign.warmUp();

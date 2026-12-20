@@ -9,6 +9,7 @@ import 'package:PiliPlus/services/thread_ripper/host_book.dart';
 import 'package:PiliPlus/services/thread_ripper/job.dart';
 import 'package:PiliPlus/services/thread_ripper/range.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
+import 'package:PiliPlus/utils/device_conditions.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -57,10 +58,13 @@ void _saveHosts(Map<String, List<double>> hosts) {
 
 /// One file the player was handed a proxy URL for.
 class _Source {
-  _Source(this.fallback, this.candidates, {this.url});
+  _Source(this.fallback, this.candidates, {this.url, required this.audio});
 
   /// The URL it was handed out for, while that URL leads to it.
   final String? url;
+
+  /// A separate audio track: the player's buffer says nothing of it.
+  final bool audio;
   final Uri fallback;
   final List<MediaCandidate> candidates;
   final excluded = <String>{};
@@ -122,6 +126,8 @@ class RipperStats {
     required this.fetchedBytes,
     required this.usefulBytes,
     required this.hosts,
+    required this.calm,
+    required this.saving,
   });
 
   /// Bytes per second handed to the player recently.
@@ -137,6 +143,12 @@ class RipperStats {
   /// fastest first.
   final List<(String, double)> hosts;
 
+  /// The video has enough buffered that nothing is raced.
+  final bool calm;
+
+  /// Low Power Mode or a hot device: racing waits for a nearly empty buffer.
+  final bool saving;
+
   /// Received but not used, as a fraction of what was used.
   double get overhead => usefulBytes == 0 ? 0 : fetchedBytes / usefulBytes - 1;
 }
@@ -144,8 +156,12 @@ class RipperStats {
 /// A loopback HTTP proxy between mpv and Bilibili's CDNs: each range mpv
 /// reads is fetched in pieces from many hosts at once ([RipperJob]).
 ///
-/// Only on Wi-Fi: elsewhere, and whenever it cannot help, mpv is sent to the
-/// URL it would have used.
+/// Only on Wi-Fi the user does not pay for by the byte: elsewhere, and
+/// whenever it cannot help, mpv is sent to the URL it would have used.
+///
+/// Racing, which fetches bytes twice, is for when the player needs them
+/// soon: with [calmAhead] buffered (`savingCalmAhead` in Low Power Mode or
+/// when the device is hot), the video is fetched without it.
 class ThreadRipper {
   ThreadRipper({
     RangeFetcher? fetcher,
@@ -157,8 +173,36 @@ class ThreadRipper {
     this.loadHosts,
     this.saveHosts,
     this.saveHostsAfter = const Duration(seconds: 10),
+    bool Function()? saving,
+    bool Function()? metered,
   }) : fetcher = fetcher ?? HttpRangeFetcher(),
-       book = book ?? HostBook();
+       book = book ?? HostBook(),
+       saving = saving ?? _deviceSaving,
+       metered = metered ?? _deviceMetered;
+
+  static bool _deviceSaving() => DeviceConditions.saving;
+  static bool _deviceMetered() => DeviceConditions.metered;
+
+  /// Low Power Mode, or a device hot enough to slow down.
+  final bool Function() saving;
+
+  /// Wi-Fi in Low Data Mode, or a phone's hotspot: like cellular.
+  final bool Function() metered;
+
+  /// Seconds of playback the player has buffered ahead, at its speed;
+  /// `null` when unknown. Set by the player.
+  double? Function()? playbackAhead;
+
+  /// Seconds of playback ahead from which the video is not raced...
+  static const calmAhead = 20.0;
+
+  /// ...and from which it is not in Low Power Mode or when hot.
+  static const savingCalmAhead = 6.0;
+
+  bool _calm() {
+    final ahead = playbackAhead?.call();
+    return ahead != null && ahead >= (saving() ? savingCalmAhead : calmAhead);
+  }
 
   final RangeFetcher fetcher;
   final HostBook book;
@@ -304,6 +348,8 @@ class ThreadRipper {
       fetchedBytes: book.fetchedBytes,
       usefulBytes: book.usefulBytes,
       hosts: hosts,
+      calm: _calm(),
+      saving: saving(),
     );
   }
 
@@ -318,11 +364,11 @@ class ThreadRipper {
   }
 
   /// A URL for mpv: through the proxy when enabled, on Wi-Fi and worth it;
-  /// [url] itself otherwise.
-  Future<String> wrap(String url) async {
+  /// [url] itself otherwise. [audio]: a separate audio track.
+  Future<String> wrap(String url, {bool audio = false}) async {
     if (!enabled) return url;
     if (wifiOnly && !await ConnectivityUtils.isWiFi) return url;
-    return wrapNow(url);
+    return wrapNow(url, audio: audio);
   }
 
   /// Binds the server and reads the saved host speeds ahead of the first
@@ -346,7 +392,7 @@ class ThreadRipper {
   }
 
   @visibleForTesting
-  Future<String> wrapNow(String url) async {
+  Future<String> wrapNow(String url, {bool audio = false}) async {
     if (_mismatchSeen) return url;
     final uri = Uri.tryParse(url);
     if (uri == null || !uri.path.startsWith('/upgcxcode/')) return url;
@@ -361,7 +407,7 @@ class ThreadRipper {
     }
     final original = base64Url.encode(utf8.encode(url));
     String proxyUrl(String id) =>
-        'http://${InternetAddress.loopbackIPv4.address}:${server.port}/m/$id?u=$original';
+        'http://${InternetAddress.loopbackIPv4.address}:${server.port}/m/$id?u=$original${audio ? '&a=1' : ''}';
 
     if (_ids[url] case final id?) {
       // Not one whose warm-up broke off or that fell back: those start anew
@@ -373,7 +419,10 @@ class ThreadRipper {
     }
     _restoreHosts();
     final id = (++_seq).toString();
-    final source = _keep(id, _Source(uri, candidates, url: url));
+    final source = _keep(
+      id,
+      _Source(uri, candidates, url: url, audio: audio),
+    );
     _ids[url] = id;
     // Paused, requests go to their own URLs: nothing to warm up for. The
     // proxy URL still serves once the pause is over
@@ -401,14 +450,17 @@ class ThreadRipper {
     final id = segments[1];
     if (_sources[id] case final source?) return _keep(id, source);
     try {
-      final url = utf8.decode(
-        base64Url.decode(request.uri.queryParameters['u'] ?? ''),
-      );
+      final query = request.uri.queryParameters;
+      final url = utf8.decode(base64Url.decode(query['u'] ?? ''));
       final uri = Uri.parse(url);
       if (!uri.path.startsWith('/upgcxcode/')) return null;
       return _keep(
         id,
-        _Source(uri, mediaCandidates([url, ...?_alternatives[url]])),
+        _Source(
+          uri,
+          mediaCandidates([url, ...?_alternatives[url]]),
+          audio: query['a'] == '1',
+        ),
       );
     } catch (_) {
       return null;
@@ -448,6 +500,8 @@ class ThreadRipper {
     fetcher: fetcher,
     excluded: source.excluded,
     racing: () => !wifiOnly || _wifi,
+    // How much of an audio track is buffered is not known
+    calm: source.audio ? () => false : _calm,
     config: config,
     onTotal: (total, contentType) {
       source
@@ -583,6 +637,10 @@ class ThreadRipper {
       }
       if (wifiOnly && !_wifi) {
         redirect('非 Wi-Fi');
+        return;
+      }
+      if (wifiOnly && metered()) {
+        redirect('低数据模式或个人热点');
         return;
       }
       if (source.directUntil > book.clock()) {
